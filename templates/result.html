@@ -66,13 +66,14 @@
     {% if highlighted and create_reports %}
       <h3>📘 Highlighted Reports:</h3>
       <ul>
-        {% for path in highlighted %}
-                <li><a href="{{ url_for('download_highlighted', index=loop.index0) }}">Download Highlighted Report {{ loop.index }}</a></li>
+        {% for item in highlighted %}
+          <li><a href="{{ url_for('download_highlighted', index=item.index) }}">Download Highlighted Report: {{ item.label }}</a></li>
         {% endfor %}
       </ul>
     {% endif %}
 
     <p><a href="/">← Back to Upload</a></p>
+    <div class="version-badge">Version {{ app_version }} ({{ app_commit }})</div>
   </div>
 </body>
 </html>

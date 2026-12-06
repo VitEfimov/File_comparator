@@ -151,6 +151,13 @@ pre {
   font-weight: bold;
 }
 
+.version-badge {
+  margin-top: 20px;
+  text-align: right;
+  font-size: 12px;
+  color: #6b7c93;
+}
+
 
 /* ======== Mobile  ======== */
 @media (max-width: 900px) {

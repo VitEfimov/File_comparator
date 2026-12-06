@@ -46,7 +46,7 @@ def compare_directory(dir1, dir2, config):
             f"- From '{base_dir2}': {sorted(not_comparable_files2) if not_comparable_files2 else 'None'}"
         )
     
-    common_files = files1.intersection(files2)
+    common_files = sorted(files1.intersection(files2))
 
 
     critical = {'number': 0, 'file_name': []}
@@ -189,6 +189,9 @@ def compare_directory(dir1, dir2, config):
             summary['sum_value_differences'] += sum_diff
             summary['max_difference'] = max(summary['max_difference'], max_diff)
 
+    summary['sum_value_differences'] = round_number(summary['sum_value_differences'], decimal)
+    summary['max_difference'] = round_number(summary['max_difference'], decimal)
+
     print()
 
     total_print.append(summary)
@@ -198,8 +201,8 @@ def compare_directory(dir1, dir2, config):
             print(f'{err}')
     
     unmatched_files = [x for x in common_files if x not in [file['file_name'] for file in total_print]]
-    if len(total_print) - critical['number'] < files_qty:
-        print(f'FATAL ERROR: {critical["number"]} file(s) did not compare: {unmatched_files}', 'FAIL')
+    if unmatched_files:
+        print(f'FATAL ERROR: {len(unmatched_files)} file(s) did not compare: {unmatched_files}', 'FAIL')
 
     df_total = pd.DataFrame(total_print)
     

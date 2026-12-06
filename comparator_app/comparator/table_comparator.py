@@ -1,353 +1,260 @@
-from comparator_app.comparator.comparator_utils import dictionary, key_creator, check_headers, round_number, custom_key_creator
+import pandas as pd
+from comparator_app.comparator.comparator_utils import (
+    check_headers,
+    classify_columns,
+    extract_folder_and_file,
+    parse_number,
+    round_number,
+)
 
-def compare_table(file_name,
-                  file_path1,
-                  file_path2,
-                  sheet_name,
-                  df1, df2, config):
-    
+
+def _norm_val(val):
+    if val is None or pd.isna(val):
+        return ''
+    return str(val).strip()
+
+
+def _build_ordered_row_map(df, key_cols, numeric_cols, use_row_order_key=False):
+    """
+    Build an insertion-ordered dict preserving the DataFrame's natural row order (no sorting).
+    Each entry tracks its natural Excel/CSV row number (row 1 = header, first data row = 2)
+    and disambiguates duplicate keys by occurrence count.
+    """
+    row_map = {}
+    key_counts = {}
+
+    for pos_idx, (_, row) in enumerate(df.iterrows()):
+        natural_row_num = pos_idx + 2
+        if use_row_order_key:
+            key_tuple = (f'Row {natural_row_num}',)
+            unique_key = (natural_row_num,)
+        else:
+            key_tuple = tuple(_norm_val(row[k]) for k in key_cols)
+            dup_idx = key_counts.get(key_tuple, 0)
+            key_counts[key_tuple] = dup_idx + 1
+            unique_key = (key_tuple, dup_idx)
+
+        raw_values = [row[col] for col in numeric_cols]
+        row_map[unique_key] = {
+            'row_num': natural_row_num,
+            'key': key_tuple,
+            'raw_values': raw_values,
+        }
+
+    return row_map
+
+
+def compare_table(
+    file_name,
+    file_path1,
+    file_path2,
+    sheet_name,
+    df1,
+    df2,
+    config,
+):
     errors = config.get('errors', [])
     decimal = config.get('decimal', 5)
     print_difference = config.get('print_difference', False)
     custom_keys = config.get('custom_keys')
 
+    folder1, file1_name = extract_folder_and_file(file_path1)
+    folder2, file2_name = extract_folder_and_file(file_path2)
+    label1 = f"{folder1}/{file1_name}" if folder1 else file1_name
+    label2 = f"{folder2}/{file2_name}" if folder2 else file2_name
 
     total = {
         'number_fail': 0,
         'key_fail': 0,
         'pass': 0,
-        'total_rows': 0,
-        'sum_value_differences': 0,
-        'max_difference': 0,
-        'max': 0,
-        'missed_headers': 0,
-        'summary_differences': []
+        'total_rows': max(len(df1), len(df2)),
+        'sum_value_differences': 0.0,
+        'max_difference': 0.0,
+        'max': 0.0,
+        'missed_headers': [],
+        'summary_differences': [],
     }
 
     total['missed_headers'] = check_headers(df1, df2, file_path1, file_path2, sheet_name, errors)
 
-    data1 = dictionary(df1,errors)
-    data2 = dictionary(df2,errors)
-    
+    if len(df1) != len(df2):
+        errors.append(f'ERROR: {file_name} ({sheet_name}) - number of rows mismatch ({len(df1)} vs {len(df2)})')
 
-    if len(data1) != len(data2):
-        msg = f'ERROR: {file_name} - number of rows mismatch'
-        errors.append(msg)
+    key_cols, numeric_cols = classify_columns(df1, df2, custom_keys=custom_keys)
+
+    use_row_order_key = False
+    if not key_cols:
+        use_row_order_key = True
+        errors.append(f'INFO: {file_name}, {sheet_name} - no key columns found, comparing by natural row order')
+
+    # Preserve original natural order without sorting
+    dict1 = _build_ordered_row_map(df1, key_cols, numeric_cols, use_row_order_key=use_row_order_key)
+    dict2 = _build_ordered_row_map(df2, key_cols, numeric_cols, use_row_order_key=use_row_order_key)
+
+    # Iterate in natural order: all rows from file 1 in original order, then file 2-only rows in original order
+    ordered_keys = list(dict1.keys()) + [k for k in dict2.keys() if k not in dict1]
 
     differences = []
     highlighted = []
-    missed_keys = []
-    
-    # print('custom_keys',custom_keys)
-    # print('df1',df1)
-    if custom_keys:
-        dict1 = {tuple(row['key']): row['values'] for row in custom_key_creator(data1, custom_keys=config.get("custom_keys"))}
-        dict2 = {tuple(row['key']): row['values'] for row in custom_key_creator(data2, custom_keys=config.get("custom_keys"))}
-    else:
-        
-        dict1 = {tuple(row['key']): row['values'] for row in data1}
-        dict2 = {tuple(row['key']): row['values'] for row in data2}
-    # print(dict1)
-    
-    if len(dict1) != len(data1) or len(dict2) != len(data2):
-        is_str = False
-        for x in data1[1]:
-            if isinstance(x, str):
-                is_str = True
-                
-        if not is_str:
-            data1 = key_creator(data1)
-            data2 = key_creator(data2)
-            dict1 = {tuple(row['key']): row['values'] for row in data1}
-            dict2 = {tuple(row['key']): row['values'] for row in data2}
-            errors.append(f'FAIL {file_name}, {sheet_name} - custom keys added')
-    
-    keys1 = set(dict1.keys())
-    keys2 = set(dict2.keys())
-    all_keys = keys1 | keys2
 
-    for key in all_keys:
-        if key not in dict1:
-            total['total_rows'] += 1
+    for unique_key in ordered_keys:
+        in_1 = unique_key in dict1
+        in_2 = unique_key in dict2
+
+        if not in_1 or not in_2:
             total['key_fail'] += 1
-            missed_keys.append(f'{key} missing in {file_name}, {sheet_name}')
+            if in_1:
+                entry = dict1[unique_key]
+                row_num_1 = entry['row_num']
+                row_num_2 = 'Missing'
+                existing_vals = [
+                    round_number(parse_number(v), decimal) if parse_number(v) is not None else _norm_val(v)
+                    for v in entry['raw_values']
+                ]
+                missing_note = f'ROW_MISSING_IN_{label2}'
+                record = {
+                    'folder_1': folder1,
+                    'file_1': file1_name,
+                    'row_file1': row_num_1,
+                    'folder_2': folder2,
+                    'file_2': file2_name,
+                    'row_file2': row_num_2,
+                    'sheet_name': sheet_name,
+                    'key': entry['key'],
+                    'value_file1': existing_vals,
+                    'value_file2': 'Missing',
+                    'match': 'FAIL',
+                    'max_diff': 0,
+                    'difference': missing_note,
+                }
+            else:
+                entry = dict2[unique_key]
+                row_num_1 = 'Missing'
+                row_num_2 = entry['row_num']
+                existing_vals = [
+                    round_number(parse_number(v), decimal) if parse_number(v) is not None else _norm_val(v)
+                    for v in entry['raw_values']
+                ]
+                missing_note = f'ROW_MISSING_IN_{label1}'
+                record = {
+                    'folder_1': folder1,
+                    'file_1': file1_name,
+                    'row_file1': row_num_1,
+                    'folder_2': folder2,
+                    'file_2': file2_name,
+                    'row_file2': row_num_2,
+                    'sheet_name': sheet_name,
+                    'key': entry['key'],
+                    'value_file1': 'Missing',
+                    'value_file2': existing_vals,
+                    'match': 'FAIL',
+                    'max_diff': 0,
+                    'difference': missing_note,
+                }
+
+            differences.append(record)
+            highlighted.append(record)
             continue
-        if key not in dict2:
-            total['total_rows'] += 1
-            total['key_fail'] += 1
-            missed_keys.append(f'{key} missing in {file_name}, {sheet_name}')
-            continue
 
-        row1_val = [round_number(val, decimal) for val in dict1[key]]
-        row2_val = [round_number(val, decimal) for val in dict2[key]]
+        entry1 = dict1[unique_key]
+        entry2 = dict2[unique_key]
+        row_num_1 = entry1['row_num']
+        row_num_2 = entry2['row_num']
+        key_vals = entry1['key']
 
-        total['total_rows'] += 1
-        difference = {}
+        row1_display = []
+        row2_display = []
+        row_diffs = {}
+        row_max_diff = 0.0
+        row_failed = False
 
-        if row1_val == row2_val:
-            match_status_val = 'PASS'
+        for col, val1, val2 in zip(numeric_cols, entry1['raw_values'], entry2['raw_values']):
+            n1 = parse_number(val1)
+            n2 = parse_number(val2)
+
+            if n1 is not None and n2 is not None:
+                r1 = round_number(n1, decimal)
+                r2 = round_number(n2, decimal)
+                row1_display.append(r1)
+                row2_display.append(r2)
+
+                if r1 != r2:
+                    row_failed = True
+                    signed_diff = round_number(r2 - r1, decimal)
+                    abs_diff = round_number(abs(r2 - r1), decimal)
+                    row_diffs[col] = signed_diff
+                    row_max_diff = max(row_max_diff, abs_diff)
+                    total['number_fail'] += 1
+                    total['sum_value_differences'] += abs_diff
+                    total['max_difference'] = max(total['max_difference'], abs_diff)
+            else:
+                s1 = _norm_val(val1)
+                s2 = _norm_val(val2)
+                row1_display.append(s1 if n1 is None else round_number(n1, decimal))
+                row2_display.append(s2 if n2 is None else round_number(n2, decimal))
+
+                if s1 != s2:
+                    row_failed = True
+                    row_diffs[col] = f"'{s1}' vs '{s2}'"
+                    total['number_fail'] += 1
+
+        row_max_diff = round_number(row_max_diff, decimal)
+
+        if not row_failed:
+            match_status = 'PASS'
             total['pass'] += 1
         else:
-            match_status_val = 'FAIL'
-            # total['number_fail'] += 1
-
-            if len(row1_val) == len(row2_val):
-                row_diffs = [abs(v2 - v1) for v1, v2 in zip(row1_val, row2_val)]
-                max_diff = max(row_diffs)
-                total['max_difference'] = max(total['max_difference'], max_diff)
-
-                significant_diffs = [v2 - v1 for v1, v2 in zip(row1_val, row2_val) if abs(v2 - v1) > 10 ** -decimal]
-                difference = {i+1: round_number(abs(v2 - v1), decimal) for i, (v1, v2) in enumerate(zip(row1_val, row2_val)) if abs(v2 - v1) > 10 ** -decimal}
-
-                total['sum_value_differences'] += round_number(sum(difference.values()), decimal)
-
-                if total['max'] < max_diff:
-                    total['max'] = round_number(max_diff, decimal)
-            else:
-                # diff1 = [val for val in row1_val if val not in row2_val]
-                # diff2 = [val for val in row2_val if val not in row1_val]
-                # difference = [abs(round_number(d, decimal)) for d in (diff1 + diff2) if abs(d) > 10 ** -decimal]
-                difference = {
-                    i: round_number(v2 - v1, decimal)
-                    for i, (v1, v2) in enumerate(zip(row1_val, row2_val))
-                    if i < len(row1_val) and i < len(row2_val) and abs(v2 - v1) > 10 ** -decimal
-                }
-                total['sum_value_differences'] += round_number(sum(difference.values()), decimal)
-                
-            total['number_fail'] += len(difference)
-
+            match_status = 'FAIL'
             differences.append({
-                'key': key,
-                'value_file1': row1_val,
-                'value_file2': row2_val,
-                'max_diff': round_number(max(difference) if difference else 0, decimal),
-                'difference': difference
+                'folder_1': folder1,
+                'file_1': file1_name,
+                'row_file1': row_num_1,
+                'folder_2': folder2,
+                'file_2': file2_name,
+                'row_file2': row_num_2,
+                'sheet_name': sheet_name,
+                'key': key_vals,
+                'value_file1': row1_display,
+                'value_file2': row2_display,
+                'max_diff': row_max_diff,
+                'difference': row_diffs,
             })
 
         highlighted.append({
-            'key': key,
-            'value_file1': row1_val,
-            'value_file2': row2_val,
-            'match': match_status_val,
-            'difference': difference,
-            'max_diff': round_number(max(difference.values()) if difference.values() else 0, decimal)
-
+            'folder_1': folder1,
+            'file_1': file1_name,
+            'row_file1': row_num_1,
+            'folder_2': folder2,
+            'file_2': file2_name,
+            'row_file2': row_num_2,
+            'sheet_name': sheet_name,
+            'key': key_vals,
+            'value_file1': row1_display,
+            'value_file2': row2_display,
+            'match': match_status,
+            'max_diff': row_max_diff,
+            'difference': row_diffs,
         })
 
-    for x in missed_keys:
-        differences.append({'key': x})
-        highlighted.append({'key': x})
-        
-    if print_difference:
-        print(f'----- file name: {file_name}, sheet name: {sheet_name} -----\n')
-        for x in highlighted:
-            try:
-                if x.get('difference'):  
-                    print("KEY:", x['key'])
-                    print("File 1 Values:", x['value_file1'])
-                    print("File 2 Values:", x['value_file2'])
-                    print("Differences:", x['difference'])
-                    print("Max Diff:", x['max_diff'])
-                    print("------")
-
-            except KeyError as e:
-                print(f"⚠️ Missing key: {e}")
-                print(f"Full record: {x}")
-        if missed_keys:
-            for x in missed_keys:
-                print(f'Missed keys: {x}')
+    total['sum_value_differences'] = round_number(total['sum_value_differences'], decimal)
+    total['max_difference'] = round_number(total['max_difference'], decimal)
+    total['max'] = total['max_difference']
     total['summary_differences'] = differences
-    total['total_rows'] = df1.shape[0]  
-    # total['total_rows'] = df1.size()
-    
+
+    if print_difference and differences:
+        print(f'----- Folder 1: {folder1} ({file1_name}) vs Folder 2: {folder2} ({file2_name}) | Sheet: {sheet_name} -----\n')
+        for diff_item in differences:
+            r1 = diff_item['row_file1']
+            r2 = diff_item['row_file2']
+            print(f"Row ({label1}): {r1} | Row ({label2}): {r2}")
+            print(f"KEY: {diff_item['key']}")
+            if isinstance(diff_item['difference'], str) and diff_item['difference'].startswith('ROW_MISSING_IN_'):
+                print(f"Status: {diff_item['difference']}")
+            else:
+                print(f"File 1 Values: {diff_item['value_file1']}")
+                print(f"File 2 Values: {diff_item['value_file2']}")
+                print(f"Differences: {diff_item['difference']}")
+                print(f"Max Diff: {diff_item['max_diff']}")
+            print("------")
+
     return total, highlighted
-
-
-
-
-
-
-
-# from comparator_app.comparator.comparator_utils import dictionary, key_creator, check_headers, round_number, custom_key_creator, build_key_value_dict
-# import re
-
-# def is_a_number(value):
-#     """Check if a value is numeric (including floats and ints)."""
-#     try:
-#         float(str(value).replace(',', '').strip())
-#         return True
-#     except:
-#         return False
-
-
-# def compare_table(file_name, file_path1, file_path2, sheet_name, df1, df2, config):
-
-#     errors = config.get('errors', [])
-#     decimal = config.get('decimal', 5)
-#     print_difference = config.get('print_difference', False)
-#     custom_keys = config.get('custom_keys')
-
-#     total = {
-#         'number_fail': 0,
-#         'key_fail': 0,
-#         'pass': 0,
-#         'total_rows': 0,
-#         'sum_value_differences': 0,
-#         'max_difference': 0,
-#         'max': 0,
-#         'missed_headers': 0,
-#         'summary_differences': []
-#     }
-
-#     total['missed_headers'] = check_headers(df1, df2, file_path1, file_path2, sheet_name, errors)
-
-#     # build data dicts
-#     data1 = dictionary(df1, errors)
-#     data2 = dictionary(df2, errors)
-
-#     if len(data1) != len(data2):
-#         errors.append(f'ERROR: {file_name} - number of rows mismatch')
-
-#     differences = []
-#     highlighted = []
-#     missed_keys = []
-
-
-#     if custom_keys:
-#         data1 = custom_key_creator(data1, custom_keys=config.get("custom_keys"))
-#         data2 = custom_key_creator(data2, custom_keys=config.get("custom_keys"))
-#     else:
-#         data1 = key_creator(data1)
-#         data2 = key_creator(data2)
-
-#     # ✅ Detect id columns and include them into keys
-#     id_columns = [col for col in df1.columns if re.search(r'id', col, re.IGNORECASE)]
-#     if id_columns:
-#         data1 = custom_key_creator(data1, custom_keys=id_columns)
-#         data2 = custom_key_creator(data2, custom_keys=id_columns)
-
-#     # ✅ build dicts that preserve duplicates
-#     dict1 = build_key_value_dict(data1)
-#     dict2 = build_key_value_dict(data2)
-
-#     # ✅ Re-check uniqueness fallback
-#     if len(dict1) != len(data1) or len(dict2) != len(data2):
-#         data1 = key_creator(data1)
-#         data2 = key_creator(data2)
-#         dict1 = build_key_value_dict(data1)
-#         dict2 = build_key_value_dict(data2)
-#         errors.append(f'FAIL {file_name}, {sheet_name} - custom keys added')
-
-
-#     # if custom_keys:
-#     #     dict1 = {tuple(row['key']): row['values'] for row in custom_key_creator(data1, custom_keys=config.get("custom_keys"))}
-#     #     dict2 = {tuple(row['key']): row['values'] for row in custom_key_creator(data2, custom_keys=config.get("custom_keys"))}
-#     # else:
-#     #     dict1 = {tuple(row['key']): row['values'] for row in data1}
-#     #     dict2 = {tuple(row['key']): row['values'] for row in data2}
-
-#     # # ✅ If column names contain any variation of "id", ensure they’re part of the key
-#     # id_columns = [col for col in df1.columns if re.search(r'id', col, re.IGNORECASE)]
-#     # if id_columns:
-#     #     data1 = custom_key_creator(data1, custom_keys=id_columns)
-#     #     data2 = custom_key_creator(data2, custom_keys=id_columns)
-#     #     dict1 = {tuple(row['key']): row['values'] for row in data1}
-#     #     dict2 = {tuple(row['key']): row['values'] for row in data2}
-
-#     # # ensure keys are unique
-#     # if len(dict1) != len(data1) or len(dict2) != len(data2):
-#     #     data1 = key_creator(data1)
-#     #     data2 = key_creator(data2)
-#     #     dict1 = {tuple(row['key']): row['values'] for row in data1}
-#     #     dict2 = {tuple(row['key']): row['values'] for row in data2}
-#     #     errors.append(f'FAIL {file_name}, {sheet_name} - custom keys added')
-
-#     keys1 = set(dict1.keys())
-#     keys2 = set(dict2.keys())
-#     all_keys = keys1 | keys2
-
-#     for key in all_keys:
-#         if key not in dict1:
-#             total['total_rows'] += 1
-#             total['key_fail'] += 1
-#             missed_keys.append(f'{key} missing in {file_name}, {sheet_name}')
-#             continue
-#         if key not in dict2:
-#             total['total_rows'] += 1
-#             total['key_fail'] += 1
-#             missed_keys.append(f'{key} missing in {file_name}, {sheet_name}')
-#             continue
-
-#         row1_val = dict1[key]
-#         row2_val = dict2[key]
-
-#         # ✅ safely convert numeric values only
-#         numeric_pairs = []
-#         for v1, v2 in zip(row1_val, row2_val):
-#             if is_a_number(v1) and is_a_number(v2):
-#                 numeric_pairs.append((round_number(float(v1), decimal), round_number(float(v2), decimal)))
-#             else:
-#                 numeric_pairs.append((v1, v2))
-
-#         total['total_rows'] += 1
-#         difference = {}
-
-#         # compare values
-#         if all(v1 == v2 for v1, v2 in numeric_pairs):
-#             match_status_val = 'PASS'
-#             total['pass'] += 1
-#         else:
-#             match_status_val = 'FAIL'
-
-#             for i, (v1, v2) in enumerate(numeric_pairs):
-#                 if isinstance(v1, (int, float)) and isinstance(v2, (int, float)):
-#                     diff = round_number(abs(v2 - v1), decimal)
-#                     if diff > 10 ** -decimal:
-#                         difference[i + 1] = diff
-
-#             if difference:
-#                 total['number_fail'] += len(difference)
-#                 total['sum_value_differences'] += round_number(sum(difference.values()), decimal)
-#                 total['max_difference'] = max(total['max_difference'], max(difference.values()))
-#                 total['max'] = max(total['max'], max(difference.values()))
-
-#             differences.append({
-#                 'key': key,
-#                 'value_file1': row1_val,
-#                 'value_file2': row2_val,
-#                 'difference': difference,
-#                 'max_diff': round_number(max(difference.values()) if difference else 0, decimal)
-#             })
-
-#         highlighted.append({
-#             'key': key,
-#             'value_file1': row1_val,
-#             'value_file2': row2_val,
-#             'match': match_status_val,
-#             'difference': difference,
-#             'max_diff': round_number(max(difference.values()) if difference else 0, decimal)
-#         })
-
-#     # include missing keys
-#     for x in missed_keys:
-#         differences.append({'key': x})
-#         highlighted.append({'key': x})
-
-#     # print if needed
-#     if print_difference:
-#         print(f'----- file name: {file_name}, sheet name: {sheet_name} -----\n')
-#         for x in highlighted:
-#             if x.get('difference'):
-#                 print("KEY:", x['key'])
-#                 print("File 1 Values:", x['value_file1'])
-#                 print("File 2 Values:", x['value_file2'])
-#                 print("Differences:", x['difference'])
-#                 print("Max Diff:", x['max_diff'])
-#                 print("------")
-
-#         if missed_keys:
-#             for x in missed_keys:
-#                 print(f'Missed keys: {x}')
-
-#     total['summary_differences'] = differences
-#     return total, highlighted

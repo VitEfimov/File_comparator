@@ -1,65 +1,113 @@
-
+import re
 import pandas as pd
-from openpyxl import load_workbook
-from comparator_app.reports.report_utils import apply_border, column_widths, highlight_cells, has_not_expected_or_missed, has_not_expected, is_positive_number, is_zero,red_fill, green_fill, bold_font
-
-# from reports.report_utils import apply_border, column_widths, highlight_cells, has_not_expected_or_missed, has_not_expected, is_positive_number, is_zero,red_fill, green_fill, bold_font
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 from openpyxl.styles import PatternFill
 from openpyxl.utils import get_column_letter
+from comparator_app.reports.report_utils import (
+    apply_border,
+    bold_font,
+    column_widths,
+    green_fill,
+    has_not_expected_or_missed,
+    highlight_cells,
+    is_positive_number,
+    is_zero,
+    red_fill,
+)
 
 
+def _safe_sheet_title(sheet_name: str) -> str:
+    cleaned = re.sub(r'[\[\]:*?/\\]', '_', str(sheet_name or 'Report')).strip()
+    return (cleaned or 'Report')[:31]
 
-def highlighted_report(file_name, sheet_name, records, output_file):
-    # decimal = config.get('decimal', 5)
-    
+
+def highlighted_report(
+    file_name,
+    sheet_name,
+    records,
+    output_file,
+    folder_1="",
+    folder_2="",
+    file_1="",
+    file_2="",
+):
     wb = Workbook()
     ws = wb.active
-    ws.title = sheet_name
+    ws.title = _safe_sheet_title(sheet_name)
 
-    headers = ["Key", "Value File 1", "Value File 2", "Match", "Max_difference", "Difference"]
+    headers = [
+        "Folder 1",
+        "File 1",
+        "Row File 1",
+        "Folder 2",
+        "File 2",
+        "Row File 2",
+        "Sheet",
+        "Key",
+        "Value File 1",
+        "Value File 2",
+        "Match",
+        "Max_difference",
+        "Difference",
+    ]
     ws.append(headers)
+    for cell in ws[1]:
+        cell.font = bold_font
+
     pass_fill = PatternFill(start_color="C6EFCE", end_color="C6EFCE", fill_type="solid")
     fail_fill = PatternFill(start_color="FFC7CE", end_color="FFC7CE", fill_type="solid")
 
     for record in records:
+        rec_folder_1 = record.get('folder_1', folder_1)
+        rec_file_1 = record.get('file_1', file_1 or file_name)
+        row_file1 = record.get('row_file1', "")
+        rec_folder_2 = record.get('folder_2', folder_2)
+        rec_file_2 = record.get('file_2', file_2 or file_name)
+        row_file2 = record.get('row_file2', "")
+        rec_sheet = record.get('sheet_name', sheet_name)
+
         key_raw = record.get('key', "")
-    
         if isinstance(key_raw, str) or "missing" in str(key_raw).lower():
             key = str(key_raw)
         else:
-            key = " | ".join(key_raw)
+            key = " | ".join(str(k) for k in key_raw)
+
         value_file1 = str(record.get('value_file1', []))
         value_file2 = str(record.get('value_file2', []))
         match = record.get('match', "FAIL")
-        difference = str(record.get('difference', []))
-        max_diff = record.get('max_diff', "")
-        
-        row = [key, value_file1, value_file2, match, max_diff, difference]
-        ws.append(row)
-        
-        fill = None
-        try:
-            if isinstance(max_diff, (int, float)) and abs(max_diff) > 10 ** -decimal:
-                fill = fail_fill
-        except (TypeError, ValueError, NameError) as e:
-            print(f"Warning: max_diff check failed - {e}")
+        difference = str(record.get('difference', {}))
+        max_diff = record.get('max_diff', 0)
 
-        if fill:
-            for col in range(1, len(headers)+1):
-                ws.cell(row=ws.max_row, column=col).fill = fill
+        row = [
+            rec_folder_1,
+            rec_file_1,
+            row_file1,
+            rec_folder_2,
+            rec_file_2,
+            row_file2,
+            rec_sheet,
+            key,
+            value_file1,
+            value_file2,
+            match,
+            max_diff,
+            difference,
+        ]
+        ws.append(row)
 
         fill = pass_fill if match == "PASS" else fail_fill
-        for col in range(1, len(headers)+1):
-            ws.cell(row=ws.max_row, column=col).fill = fill
-            
-        apply_border(ws)
+        current_row = ws.max_row
+        for col in range(1, len(headers) + 1):
+            ws.cell(row=current_row, column=col).fill = fill
+
+    apply_border(ws)
 
     for col in ws.columns:
-        max_length = max(len(str(cell.value)) if cell.value else 0 for cell in col)
-        ws.column_dimensions[get_column_letter(col[0].column)].width = max_length + 2
+        max_length = max(len(str(cell.value)) if cell.value is not None else 0 for cell in col)
+        ws.column_dimensions[get_column_letter(col[0].column)].width = min(max_length + 2, 60)
 
     wb.save(output_file)
+
 
 def total_report(records, output_file):
     generate_excel_report(
@@ -68,13 +116,13 @@ def total_report(records, output_file):
         bold_header=True,
         highlight_rules=[
             {
-                "coords": (2, 2),
+                "coords": (1, 1),
                 "condition": has_not_expected_or_missed,
                 "fill_pass": red_fill
             },
             {
-                "coords": (1, 1),
-                "condition": has_not_expected,
+                "coords": (3, 3),
+                "condition": has_not_expected_or_missed,
                 "fill_pass": red_fill
             },
             {
@@ -130,5 +178,3 @@ def generate_excel_report(records, output_file: str, highlight_rules: list = Non
 
     except Exception as e:
         print(f'ERROR creating REPORT: {e}', "FAIL")
-
-

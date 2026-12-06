@@ -45,7 +45,7 @@ def highlight_cells(ws, coords, condition, fill_pass, fill_fail):
 
 
 def has_not_expected_or_missed(obj):
-    return isinstance(obj, str) and ("NOT EXPECTED" in obj or "missed" in obj)
+    return isinstance(obj, str) and ("NOT EXPECTED" in obj or "NOT EXECUTED" in obj or "missed" in obj)
 
 
 def has_not_expected(obj):
