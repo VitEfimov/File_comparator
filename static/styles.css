@@ -99,17 +99,9 @@ pre {
   word-wrap: break-word;
 }
 
-
-
-
-
-
-
-
-
-
 .result-table {
   width: 100%;
+/* height: 150px; */
   border-collapse: collapse;
   margin-top: 20px;
   font-size: 14px;
@@ -157,4 +149,72 @@ pre {
   background-color: #fffacc;
   color: #8a6d00;
   font-weight: bold;
+}
+
+
+/* ======== Mobile  ======== */
+@media (max-width: 900px) {
+  .container,
+  .container-result {
+    margin: 20px;
+    padding: 20px;
+    border-radius: 10px;
+  }
+
+  h1 {
+    font-size: 22px;
+  }
+
+  input[type="file"],
+  input[type="text"],
+  input[type="number"],
+  button {
+    font-size: 14px;
+    padding: 10px;
+  }
+
+  fieldset {
+    padding: 15px;
+  }
+
+  legend {
+    font-size: 14px;
+  }
+  .result-table {
+    width: 85%;
+
+  }
+  .result-table th,
+  .result-table td {
+    font-size: 5px;
+    padding: 200px;
+  }
+  .table-container {
+  overflow-x: auto;
+  /* overflow: hidden; */
+  -webkit-overflow-scrolling: touch;
+  margin-top: 20px;
+  border-radius: 8px;
+}
+
+  button {
+    padding: 10px 16px;
+  }
+
+  pre {
+    font-size: 12px;
+    padding: 15px;
+  }
+  .table-container {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch; 
+  margin-top: 20px;
+  border-radius: 8px;
+  width: 50px;
+}
+
+.result-table {
+  min-width: 600px;
+  width: 50%;
+}
 }

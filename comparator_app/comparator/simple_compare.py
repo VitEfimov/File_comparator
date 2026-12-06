@@ -1,7 +1,9 @@
-from comparator_app.comparator.table_comparator import compare_table
-from comparator_app.reader.csv_xlsx_reader import read_file
 import pandas as pd
 import os
+from comparator_app.comparator.comparator_utils import apply_custom_keys
+from comparator_app.comparator.table_comparator import compare_table
+from comparator_app.reader.csv_xlsx_reader import read_file
+
 
 
 # def simple_compare(dir1, dir2, config):
@@ -23,7 +25,7 @@ import os
 #                 df1, df2,config
 #             )
 #     return total, highlighted
-
+@apply_custom_keys
 def simple_compare(file1_path, file2_path, config):
 
     df1 = read_file(file1_path)

@@ -140,16 +140,19 @@ def compare():
         decimal = int(request.form.get('decimal', 5))
         create_reports = 'create_reports' in request.form
         highlighted_output = 'highlighted_output' in request.form
-        sorting = 'sorting' in request.form
+        merged = 'merged' in request.form
         print_difference = 'print_difference' in request.form
+        use_custom_keys = 'use_custom_keys' in request.form
+        custom_keys = request.form.get('custom_keys', '') if use_custom_keys else None
 
         config = {
             'decimal': decimal,
             'highlighted_output': highlighted_output,
             'create_reports': create_reports,
             'errors': [],
-            'sorting': sorting,
+            'merged': merged,
             'print_difference': print_difference,
+            'custom_keys': custom_keys
         }
 
         buffer = io.StringIO()

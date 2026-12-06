@@ -1,7 +1,7 @@
 import os
 from comparator_app.reader.csv_xlsx_reader import read_file
 from comparator_app.comparator.table_comparator import compare_table
-from comparator_app.comparator.sorted_table_comparator import compare_table_by_sorted_strings
+from comparator_app.comparator.sorted_table_comparator import compare_table_by_merged
 import time
 
 def default_sheet_result():
@@ -22,7 +22,7 @@ def compare_sheets(file_path1, file_path2, config):
     sheets_file1 = read_file(file_path1)
     sheets_file2 = read_file(file_path2)
     errors = config.get('errors', [])
-    sorting = config.get('sorting', False)
+    merged = config.get('merged', False)
     print_difference = config.get('print_difference', True)
 
     common_sheets = set(sheets_file1.keys()) & set(sheets_file2.keys())
@@ -70,10 +70,10 @@ def compare_sheets(file_path1, file_path2, config):
         })
         start_time = time.time()
 
-        if (sorting):
+        if (merged):
             start_time = time.time()
 
-            total, highlighted = compare_table_by_sorted_strings(
+            total, highlighted = compare_table_by_merged(
             file_name,
             file_path1,
             file_path2,
