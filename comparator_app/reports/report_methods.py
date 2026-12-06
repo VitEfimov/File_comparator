@@ -109,7 +109,7 @@ def highlighted_report(
     wb.save(output_file)
 
 
-def total_report(records, output_file):
+def total_report(records, output_file, execution_time=None, comparison_mode=None):
     generate_excel_report(
         records=records,
         output_file=output_file,
@@ -137,11 +137,20 @@ def total_report(records, output_file):
                 "fill_pass": green_fill,
                 "fill_fail": red_fill
             }
-        ]
+        ],
+        execution_time=execution_time,
+        comparison_mode=comparison_mode,
     )
 
 
-def generate_excel_report(records, output_file: str, highlight_rules: list = None, bold_header: bool = False):
+def generate_excel_report(
+    records,
+    output_file: str,
+    highlight_rules: list = None,
+    bold_header: bool = False,
+    execution_time=None,
+    comparison_mode=None,
+):
     try:
         df = pd.DataFrame(records)
         df.to_excel(output_file, index=False)
@@ -172,6 +181,14 @@ def generate_excel_report(records, output_file: str, highlight_rules: list = Non
         if bold_header:
             for cell in ws[1]:
                 cell.font = bold_font
+
+        if execution_time is not None:
+            mode_label = f" ({comparison_mode})" if comparison_mode else ""
+            ws.append([])
+            ws.append([f"Total Execution Time{mode_label}", f"{float(execution_time):.4f} seconds"])
+            for cell in ws[ws.max_row]:
+                cell.font = bold_font
+            column_widths(ws)
 
         wb.save(output_file)
         print(f'REPORT saved at: {output_file}', 'OKGREEN')

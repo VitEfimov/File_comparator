@@ -72,6 +72,12 @@
       </ul>
     {% endif %}
 
+    {% if execution_time is defined and execution_time is not none %}
+      <div class="execution-summary">
+        <strong>Mode:</strong> {{ comparison_mode }} &nbsp;|&nbsp; <strong>Total Execution Time:</strong> {{ execution_time }} seconds
+      </div>
+    {% endif %}
+
     <p><a href="/">← Back to Upload</a></p>
     <div class="version-badge">Version {{ app_version }} ({{ app_commit }})</div>
   </div>

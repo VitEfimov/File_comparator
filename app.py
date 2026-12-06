@@ -4,6 +4,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import zipfile
 import shutil
 
@@ -65,6 +66,8 @@ generated_dataframes = {
     "highlighted": [],
     "folder_1": "",
     "folder_2": "",
+    "execution_time": None,
+    "comparison_mode": "",
 }
 
 
@@ -109,6 +112,8 @@ def index():
     generated_dataframes["highlighted"] = []
     generated_dataframes["folder_1"] = ""
     generated_dataframes["folder_2"] = ""
+    generated_dataframes["execution_time"] = None
+    generated_dataframes["comparison_mode"] = ""
     
     return render_template('index.html')
 
@@ -134,7 +139,12 @@ def download_total():
         download_name = "Total_Report.xlsx"
 
     output_file = os.path.join(tempfile.gettempdir(), download_name)
-    total_report(records, output_file)
+    total_report(
+        records,
+        output_file,
+        execution_time=generated_dataframes.get("execution_time"),
+        comparison_mode=generated_dataframes.get("comparison_mode"),
+    )
 
     return send_file(
         output_file,
@@ -247,6 +257,9 @@ def compare():
         sys_stdout_original = sys.stdout
         sys.stdout = buffer
 
+        comparison_mode = "Merged" if merged else "Key-Value"
+        start_total = time.perf_counter()
+
         try:
             if not single_file:
                 df_total, highlighted_dfs = compare_directory(dir1, dir2, config)
@@ -259,6 +272,7 @@ def compare():
                 file2_path = next((os.path.join(dir2, f) for f in os.listdir(dir2) if f.endswith(('.xlsx', '.csv'))), None)
 
                 if not file1_path or not file2_path:
+                    sys.stdout = sys_stdout_original
                     return render_template('result.html', output='❌ Could not locate valid .xlsx or .csv file in uploaded files.')
 
                 df_total, highlighted_dfs = simple_compare(file1_path, file2_path, config)
@@ -269,6 +283,11 @@ def compare():
         except Exception as e:
             sys.stdout = sys_stdout_original
             return render_template('result.html', output=f'❌ Comparison failed: {str(e)}')
+
+        total_execution_time = round(time.perf_counter() - start_total, 4)
+        generated_dataframes["execution_time"] = total_execution_time
+        generated_dataframes["comparison_mode"] = comparison_mode
+        print(f"\nTotal Execution Time ({comparison_mode}): {total_execution_time:.4f} seconds")
 
         sys.stdout = sys_stdout_original
         final_output = buffer.getvalue()
@@ -293,6 +312,8 @@ def compare():
             highlighted=highlighted_items,
             results=results,
             create_reports=create_reports,
+            execution_time=f"{total_execution_time:.4f}",
+            comparison_mode=comparison_mode,
         )
 
 if __name__ == '__main__':
